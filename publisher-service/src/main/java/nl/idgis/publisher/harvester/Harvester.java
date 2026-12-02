@@ -238,27 +238,32 @@ public class Harvester extends UntypedActor {
 			
 				ActorRef sender = getSender(), self = getSelf();
 				f.ask(sender, new UpdateJobState(JobState.STARTED)).whenComplete((msg, t) -> {
+					sender.tell(new Ack(), getSelf());
+
 					if(t != null) {
 						log.error("couldn't change job state: {}", t);
-						sender.tell(new Ack(), getSelf());
 					} else {
 						log.debug("starting harvesting for dataSource: " + harvestJob);
-						
-						sender.tell(new Ack(), getSelf());
-						
+
 						db.query().from(sourceDataset)
 							.join(dataSource).on(dataSource.id.eq(sourceDataset.dataSourceId))
 							.where(sourceDataset.deleteTime.isNull()
 								.and(dataSource.identification.eq(dataSourceId)))
-							.list(sourceDataset.externalIdentification).thenAccept(datasetIds ->						
-								self.tell(
-									new StartHarvesting(
-										sender, 
-										harvestJob, 
-										datasetIds.list().stream()
-											.collect(Collectors.toSet())), 
-										
-									self));
+							.list(sourceDataset.externalIdentification).whenComplete((datasetIds, t2) -> {
+								if(t2 != null) {
+									log.error("couldn't fetch dataset ids, harvest job stuck at STARTED: {}", t2);
+									sender.tell(new UpdateJobState(JobState.FAILED), getSelf());
+								} else {
+									self.tell(
+										new StartHarvesting(
+											sender,
+											harvestJob,
+											datasetIds.list().stream()
+												.collect(Collectors.toSet())),
+
+										self);
+								}
+							});
 					}
 				});
 			}
