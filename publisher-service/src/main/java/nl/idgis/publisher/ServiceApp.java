@@ -20,6 +20,7 @@ import nl.idgis.publisher.domain.job.JobState;
 
 import nl.idgis.publisher.folder.Folder;
 import nl.idgis.publisher.harvester.Harvester;
+import nl.idgis.publisher.harvester.HarvestReconciler;
 import nl.idgis.publisher.job.JobScheduler;
 import nl.idgis.publisher.job.manager.JobManager;
 import nl.idgis.publisher.loader.Loader;
@@ -132,7 +133,7 @@ public class ServiceApp extends UntypedActor {
 									jobState1.jobId, 
 									JobState.FAILED.name()))
 							.execute().thenApply(jobsTerminated -> {
-								log.debug("jobs terminated: {}",  + jobsTerminated);
+								log.debug("jobs terminated: {}", + jobsTerminated);
 								
 								return new StartService();
 							});
@@ -182,7 +183,9 @@ public class ServiceApp extends UntypedActor {
 		ActorRef serviceManager = getContext().actorOf(ServiceManager.props(database, datasetManager), "service-manager");
 		
 		ActorRef jobManager = getContext().actorOf(JobManager.props(database), "job-manager");
-		
+
+		getContext().actorOf(HarvestReconciler.props(jobManager, harvester, harvesterConfig.getConfig("reconciliation")), "harvest-reconciler");
+
 		ActorRef provisioningSystem = getContext().actorOf(ProvisioningSystem.props(database, serviceManager, jobManager,
 			geoserverConfig, rasterFolderConfig, zooKeeperConfig, metadataUrlPrefix), "provisioning-system");
 		
