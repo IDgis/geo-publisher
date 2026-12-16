@@ -68,7 +68,9 @@ public abstract class JdbcDatabase extends UntypedActor {
 	}
 	
 	public JdbcDatabase(Config config, String poolName) {
-		this(config, poolName, DEFAULT_POOL_SIZE);
+		this(config, poolName, config.hasPath("maxConnectionsPerPartition")
+			? config.getInt("maxConnectionsPerPartition")
+			: DEFAULT_POOL_SIZE);
 	}
 	
 	public JdbcDatabase(Config config, String poolName, int poolSize) {

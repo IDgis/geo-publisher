@@ -60,17 +60,21 @@ import nl.idgis.publisher.job.manager.messages.GetHarvestJobs;
 import nl.idgis.publisher.job.manager.messages.GetImportJobs;
 import nl.idgis.publisher.job.manager.messages.GetRemoveJobs;
 import nl.idgis.publisher.job.manager.messages.GetServiceJobs;
+import nl.idgis.publisher.job.manager.messages.GetStartedHarvestJobs;
 import nl.idgis.publisher.job.manager.messages.HarvestJobInfo;
 import nl.idgis.publisher.job.manager.messages.ImportJobInfo;
 import nl.idgis.publisher.job.manager.messages.VectorImportJobInfo;
 import nl.idgis.publisher.job.manager.messages.RasterImportJobInfo;
+import nl.idgis.publisher.job.manager.messages.MarkJobsFailed;
 import nl.idgis.publisher.job.manager.messages.QHarvestJobInfo;
 import nl.idgis.publisher.job.manager.messages.QRemoveJobInfo;
+import nl.idgis.publisher.job.manager.messages.QStartedHarvestJobInfo;
 import nl.idgis.publisher.job.manager.messages.RemoveJobInfo;
 import nl.idgis.publisher.job.manager.messages.RemoveNotification;
 import nl.idgis.publisher.job.manager.messages.EnsureServiceJobInfo;
 import nl.idgis.publisher.job.manager.messages.VacuumServiceJobInfo;
 import nl.idgis.publisher.job.manager.messages.ServiceJobInfo;
+import nl.idgis.publisher.job.manager.messages.StartedHarvestJobInfo;
 import nl.idgis.publisher.job.manager.messages.StoreLog;
 import nl.idgis.publisher.job.manager.messages.UpdateState;
 import nl.idgis.publisher.protocol.messages.Ack;
@@ -93,7 +97,9 @@ public class JobManager extends UntypedActor {
 	private final LoggingAdapter log = Logging.getLogger(getContext().system(), this);
 	
 	private final ActorRef database;
-	
+
+	private final QJobState jobState2 = new QJobState("js2");
+
 	private final Timeout timeout = new Timeout(15, TimeUnit.SECONDS);
 	
 	private AsyncDatabaseHelper db;
@@ -143,6 +149,10 @@ public class JobManager extends UntypedActor {
 			returnToSender(handleGetRemoveJobs());
 		} else if(msg instanceof GetHarvestJobs) {
 			returnToSender(handleGetHarvestJobs());
+		} else if(msg instanceof GetStartedHarvestJobs) {
+			returnToSender(handleGetStartedHarvestJobs());
+		} else if(msg instanceof MarkJobsFailed) {
+			returnToSender(handleMarkJobsFailed((MarkJobsFailed)msg));
 		} else if(msg instanceof GetServiceJobs) {
 			returnToSender(handleGetServiceJobs());			
 		} else if(msg instanceof CreateHarvestJob) {
@@ -714,5 +724,37 @@ public class JobManager extends UntypedActor {
 						.where(jobState.jobId.eq(job.id))
 						.notExists())
 				.list(new QHarvestJobInfo(job.id, dataSource.identification));
+	}
+
+	private CompletableFuture<TypedList<StartedHarvestJobInfo>> handleGetStartedHarvestJobs() {
+		log.debug("fetching started harvest jobs");
+
+		// a job whose latest state is STARTED: it has a STARTED row, and no later
+		// row exists in any of the finished states for the same job
+		return
+			db.query().from(job)
+				.join(harvestJob).on(harvestJob.jobId.eq(job.id))
+				.join(dataSource).on(dataSource.id.eq(harvestJob.dataSourceId))
+				.join(jobState).on(jobState.jobId.eq(job.id))
+				.where(jobState.state.eq(JobState.STARTED.name()))
+				.where(new SQLSubQuery().from(jobState2)
+						.where(jobState2.jobId.eq(job.id))
+						.where(isFinished(jobState2))
+						.notExists())
+				.list(new QStartedHarvestJobInfo(job.id, dataSource.identification, jobState.createTime));
+	}
+
+	private CompletableFuture<Ack> handleMarkJobsFailed(MarkJobsFailed msg) {
+		log.debug("marking jobs as failed: {}", msg.getJobIds());
+
+		List<CompletableFuture<Long>> inserts = msg.getJobIds().stream()
+			.map(jobId -> db.insert(jobState)
+				.set(jobState.jobId, jobId)
+				.set(jobState.state, JobState.FAILED.name())
+				.execute())
+			.collect(Collectors.toList());
+
+		return CompletableFuture.allOf(inserts.toArray(new CompletableFuture[0]))
+			.thenApply(v -> new Ack());
 	}
 }
